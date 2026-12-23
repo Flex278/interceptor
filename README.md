@@ -16,8 +16,17 @@ Gazebo Harmonic, HSV-детектор, 19 pytest) — из него перене
 [`interceptor_demo/README.md`](interceptor_demo/README.md).
 
     cd interceptor_demo
-    bash scripts/run_demo.sh              # headless, один прогон ~75 с
-    bash scripts/run_demo.sh gui:=true    # окно Gazebo (нужен DISPLAY)
+    bash scripts/run_demo.sh              # Gazebo GUI + QGC + авто-стоп после HIT
+    bash scripts/run_demo.sh gui:=false   # headless (RTF ~100 %, быстрее)
+    # опции: qgc:=false (без QGroundControl), auto:=false (не гасить сим после
+    #        HIT), copy:=false (не копировать .ulg/CSV)
+
+Одной командой поднимаются оба окна: Gazebo (`gui:=true`) и QGroundControl на
+хосте (`setsid`, отдельная сессия — Ctrl+C его не убьёт). Скрипт сам ловит
+`[HIT]` в логе, ждёт 10 с (DOWN), гасит px4/gz/агент/мосты в контейнере и
+копирует свежие логи: `.ulg` → `~/QGroundControl/Logs/{000_interceptor,001_target}.ulg`,
+CSV → `results/run-<дата>/`. Ctrl+C тоже гасит контейнер (раньше `docker exec`
+не пробрасывал SIGINT и симуляция продолжала лететь).
 
 Скрипт запускается С ХОСТА и заходит в контейнер `uav_mission` (`docker exec`):
 там уже собраны пакет и PX4 v1.15.4 в `/workspaces/ROS2_Nav2_PX4_Gazebo`.

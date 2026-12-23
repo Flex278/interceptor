@@ -85,10 +85,26 @@
 
 Таймлайн: gz server (t=0), PX4 #0 + агент + мосты (t=3), ноды (t=5), PX4 #1
 «цель» (t=8); в логе `STATE -> LOCK/STRIKE/TERMINAL/FINAL/HIT/DOWN`, HIT
-обычно 25-70 с, DOWN через ~0.5 с. То же одной командой с хоста (из папки
-`interceptor_demo`): `bash scripts/run_demo.sh` (чистит остатки, запускает и
-печатает пути к свежим CSV/.ulg; `bash scripts/run_demo.sh gui:=true` — с
-окном Gazebo).
+обычно 25-70 с, DOWN через ~0.5 с.
+
+То же одной командой с хоста (из папки `interceptor_demo`) — **Gazebo и
+QGroundControl открываются одновременно**:
+
+    bash scripts/run_demo.sh                 # Gazebo GUI + QGC + авто-стоп после HIT
+    bash scripts/run_demo.sh gui:=false      # headless (RTF ~100 %, быстрее)
+    # опции: qgc:=false (без QGC), auto:=false (не гасить сим после HIT),
+    #        copy:=false (не копировать .ulg/CSV)
+
+Что делает скрипт: стартует QGC (`setsid`, своя сессия — Ctrl+C скрипта его не
+тронет), чистит остатки, запускает `ros2 launch … gui:=true`, дублирует вывод в
+`/tmp/interceptor_demo_run.log`, после `[HIT]` ждёт 10 с (DOWN), гасит
+px4/gz/агент/мосты и копирует свежие `.ulg` в
+`~/QGroundControl/Logs/{000_interceptor,001_target}.ulg`, CSV — в
+`results/run-<дата>/`. Ctrl+C тоже гасит контейнер (`docker exec` не
+пробрасывает SIGINT, поэтому `pkill` делает сам скрипт).
+
+ВНИМАНИЕ: GUI Gazebo на llvmpipe даёт RTF ~35 %, т.е. симуляционные 80 с идут
+~3.5 мин реального времени; `gui:=false` — вдвое-втрое быстрее.
 
 Отладка во втором терминале контейнера (после тех же `source`):
 
