@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>interceptor_bringup</name>
+  <version>1.0.0</version>
+  <description>Launch-файлы, конфигурация, мир Gazebo Harmonic, модель цели, Dockerfile и скрипты сборки interceptor_ws.</description>
+  <maintainer email="alex@example.com">Alex</maintainer>
+  <license>MIT</license>
+
+  <exec_depend>interceptor_core</exec_depend>
+  <exec_depend>interceptor_sim</exec_depend>
+  <exec_depend>interceptor_guidance</exec_depend>
+  <exec_depend>ros_gz_sim</exec_depend>
+  <exec_depend>ros_gz_bridge</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

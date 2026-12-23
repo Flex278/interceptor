@@ -1,0 +1,159 @@
+# ============================================================
+# Параметры узлов interceptor_demo (демо перехвата).
+#
+# Топики PX4 (rcS init.d-posix, PX4 v1.15.4): борт 0 (-i 0) получает
+# env PX4_UXRCE_DDS_NS=px4_0 из launch -> /px4_0/fmu/...; борт 1 (-i 1) —
+# авто-неймспейс rcS -> /px4_1/fmu/...  Один MicroXRCEAgent udp4 -p 8888
+# обслуживает оба борта. MAV_SYS_ID = px4_instance + 1 ставится автоматически.
+#
+# Скорости перехвата (base_speed 18, v_max 22) требуют патча параметров PX4:
+# scripts/patch_px4_params.sh (MPC_XY_VEL_MAX 25, MPC_TILTMAX_AIR 60, ...).
+# ============================================================
+
+/interceptor_detector:
+  ros__parameters:
+    use_sim_time: true
+    camera_topic: /camera/image_raw
+    detections_topic: /interceptor/detections
+    # Борт-цель x500: борт КРАСНЫЙ (x500_base: diffuse 0.95 0.02 0.02) +
+    # красный шелл крыла 4.2 м (patch_px4_models.sh).
+    # Красный hue≈0 — диапазон ЧЕРЕЗ границу 1.0 (в детекторе есть wrap-ветка:
+    # h_lo > h_hi => маска (h>=h_lo) | (h<=h_hi)).
+    h_lo: 0.96
+    h_hi: 0.06
+    s_min: 0.35
+    v_min: 0.25
+    min_area: 12            # px^2: цель x500 на ~30 м даёт bbox 8x8
+    max_area_frac: 0.5
+    class_name: target_drone
+
+/interceptor_radar_stub:
+  ros__parameters:
+    use_sim_time: true
+    # ОСНОВНОЙ канал: GT-позы моделей из Gazebo (плагин PosePublisher в
+    # interceptor.world -> ros_gz_bridge, TFMessage, ENU). Вертикальный канал
+    # vehicle_local_position в PX4 gz SITL невалиден (EKF-z дрейфует на сотни
+    # метров), поэтому межбортовая геометрия считается по GT-позам.
+    self_gt_topic: /model/x500_depth_0/pose          # перехватчик (борт 0)
+    target_gt_topic: /model/x500_1/pose              # цель (борт 1)
+    # FALLBACK (если GT-мост не поднялся): локальные NED + офсет спавна:
+    # у каждого инстанса PX4 своя локальная СК (origin — своя точка старта).
+    self_pos_topic: /px4_0/fmu/out/vehicle_local_position
+    target_pos_topic: /px4_1/fmu/out/vehicle_local_position
+    spawn_offset_n: 60.0            # цель спавнится на N=+60 в СК перехватчика
+    spawn_offset_e: 40.0            # ... и на E=+40 (PX4_GZ_MODEL_POSE '40,60')
+    range_topic: /interceptor/radar_range
+    min_dist_topic: /interceptor/min_dist
+    bearing_topic: /interceptor/radar_bearing       # азимут на цель (рад)
+    elev_topic: /interceptor/radar_elev             # угол места цели (рад)
+    gt_dist_topic: /interceptor/gt_dist             # GT-дистанция без шума (метрика HIT)
+    range_sigma: 0.5
+    rate_hz: 30.0
+    seed: 12345
+
+/interceptor_seek:
+  ros__parameters:
+    use_sim_time: true
+    fmu_prefix: /px4_0              # борт 0: env PX4_UXRCE_DDS_NS=px4_0 в launch
+    detections_topic: /interceptor/detections
+    radar_topic: /interceptor/radar_range
+    min_dist_topic: /interceptor/min_dist
+    radar_bearing_topic: /interceptor/radar_bearing # радар с углами (approach)
+    radar_elev_topic: /interceptor/radar_elev
+    # GT-каналы — ТОЛЬКО метрика/событие HIT (в контур наведения не входят):
+    self_gt_topic: /model/x500_depth_0/pose     # своя GT-поза (высотный контур)
+    gt_dist_topic: /interceptor/gt_dist         # истинная дистанция без шума
+    contacts_topic: /world/interceptor/contact  # контакты Gazebo (таран)
+    self_model_prefix: x500_depth_0
+    target_model_prefix: x500_1
+    hit_gt_dist: 1.0             # HIT: gt_dist <= 1 м (плюс контакт Gazebo)
+    radar_v_approach: 18.0       # скорость радар-подхода в LOCK, м/с
+                                 # (скорость = min(дальность, 18): у цели медленнее)
+    lock_lost_range: 6.0         # подошли <6 м без захвата камерой -> REATTACK
+    reattack_break_s: 2.0        # отход после проскока/промаха, с
+    vz_max: 3.0                  # вертикальный контур, м/с
+    state_topic: /interceptor/state
+    log_dir: /tmp/interceptor_logs
+    # Геометрия камеры (OakD-Lite, 640x360, fx≈465.74 — сверить по /camera/camera_info)
+    fx: 465.74
+    img_w: 640
+    img_h: 360
+    # Петля PN
+    n_pn: 4.0
+    k_v: 1.5
+    v_closing_tau: 0.3
+    los_rate_tau: 0.5    # EMA угловой скорости ЛВ по камере, с: 0.2 пробовали —
+                         # шум Калмана проходит в PN, доворот насыщается, промах 28 м
+    ang_rate_tau: 0.12    # EMA радарных углов (PN в TERMINAL/FINAL), с
+    base_speed: 18.0      # > скорости цели (8 м/с) + запас на PN-доворот
+    a_max: 18.0
+    v_max: 22.0
+    loop_hz: 30.0
+    # Автомат состояний
+    lock_frames: 3        # камера мерцает на 9-13 м: 5 кадров не успевают
+    lost_frames: 5
+    takeoff_alt: 25.0     # = высота цели (25 м): меньше вертикального разрыва
+    takeoff_speed: 5.0    # быстрый взлёт (перехват 1-1.5 мин по ТЗ)
+    bbox_terminal_frac: 0.45
+    terminal_dist: 25.0   # TERMINAL (кроссфейд PN камеры -> PN радара) с 25 м
+    crossfade_time: 0.3
+    final_dist: 10.0      # FINAL: активный таран (PN по радару, ход = v_ц + final_close_speed)
+    final_close_speed: 5.0  # скорость сближения в TERMINAL/FINAL, м/с (лаг PX4 τ≈0.4 с)
+    cpa_max_range: 40.0   # CPA (рост дальности) считается только ближе 40 м
+    cpa_confirm_time: 1.0
+
+/interceptor_target_mission:
+  ros__parameters:
+    use_sim_time: true
+    fmu_prefix: /px4_1              # борт 1 — авто-неймспейс инстанса
+    speed: 8.0                      # маршевая скорость, м/с
+    lat_v_amp: 8.0                  # амплитуда ЛАТЕРАЛЬНОЙ скорости (S-манёвр)
+    s_period: 12.0                  # период полупетли, с (разворот каждые T/2)
+    s_start_delay: 5.0              # задержка манёвра после набора высоты, с
+    altitude: 25.0
+    heading_deg: 270.0              # курс на ЗАПАД: встречное пересечение
+                                    # (цель спавнится на N=60, E=40 и летит
+                                    # через сектор перехватчика)
+    engage_delay: 1.0               # стрим setpoints до ARM, с
+    rate_hz: 30.0
+    # Высотный контур по GT-позе модели цели (EKF-z в gz SITL дрейфует —
+    # цель по нему никогда не «доходила» до 25 м и физически улетала вверх).
+    target_gt_topic: /model/x500_1/pose
+    spawn_ground_z: 0.1             # z модели на земле (spawn z=0.1)
+
+
+/interceptor_trail:
+  ros__parameters:
+    use_sim_time: true
+    enable: true
+    dt: 0.4                # период проверки сегментов, с
+    gap: 2.0               # минимальное смещение для сегмента, м
+    max_len: 60            # длина хвоста (число сегментов на борт)
+    width: 0.14            # толщина линии, м
+    workers: 3             # потоков на `gz service` (сегменты пачками)
+    world: interceptor
+    topic_i: /model/x500_depth_0/pose   # перехватчик
+    topic_t: /model/x500_1/pose         # цель
+    color_i: [1.0, 0.45, 0.05]          # оранжевый (цвет перехватчика)
+    color_t: [0.85, 0.10, 0.10]         # красный (цвет цели)
+
+/interceptor_lock_frame:
+  ros__parameters:
+    use_sim_time: true
+    enable: true
+    world: interceptor
+    frame_name: lock_frame
+    size: 3.0              # сторона рамки захвата, м
+    bar: 0.10              # толщина планки, м
+    depth: 0.05            # толщина по нормали, м
+    park_z: -100.0         # «парковка» под землёй, когда захвата нет
+    det_stale_s: 1.0       # детекции свежие -> рамка у цели
+    angles_stale_s: 1.5    # радарные углы свежие -> рамка у цели
+    rate_hz: 5.0           # частота обновления позы (set_pose)
+    color: [0.05, 0.85, 1.0]            # голубая (не красная — не путать с целью)
+    self_gt_topic: /model/x500_depth_0/pose
+    target_gt_topic: /model/x500_1/pose
+    detections_topic: /interceptor/detections
+    radar_bearing_topic: /interceptor/radar_bearing
+    radar_elev_topic: /interceptor/radar_elev
+

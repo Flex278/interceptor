@@ -1,0 +1,113 @@
+# ============================================================
+# interceptor_ws — параметры узлов (Jazzy, PX4 v1.15.4, Gazebo Harmonic)
+#
+# Кадры: ядро и px4_msgs — NED; MAVROS и Gazebo — ENU (пересчёт в нодах).
+# Один борт-перехватчик (PX4 instance 0), цель — кинематическая модель
+# (SetEntityPose, 50 м/с, 60 м, S-манёвры 150 м / 20 с на последних 2 км).
+# ============================================================
+
+/target_mover:
+  ros__parameters:
+    use_sim_time: true
+    world: interceptor
+    entity_name: target_glider
+    rate_hz: 20.0
+    start_n: 1500.0            # старт цели (NED, м): 1500 м севернее
+    start_e: 0.0
+    heading_deg: 180.0          # цель летит с севера на юг (встречная)
+    speed: 50.0
+    altitude: 60.0
+    s_maneuver: true
+    s_amp: 150.0
+    s_period: 20.0
+    s_window: 2000.0
+    route_length: 4000.0
+    a_lat_max: 20.0
+    state_topic: /sim/target_state
+
+/radar_node:
+  ros__parameters:
+    use_sim_time: true
+    range_topic: /interceptor/radar_range
+    range_rate_topic: /interceptor/radar_range_rate
+    sigma_range: 0.5
+    sigma_rate: 0.5
+    rate_hz: 20.0
+    seed: 12345
+
+/seeker_stub:
+  ros__parameters:
+    use_sim_time: true
+    seeker_mode: synth          # synth | hsv
+    rate_hz: 20.0
+    # Геометрия синтетического сикера: FOV ~43.6° x 25.4°, порог терминала
+    # bbox_h/H = 0.35 достигается на 22.2 м (> final_dist = 15 м, см. REPORT)
+    fx: 1600.0
+    fy: 1600.0
+    img_w: 1280
+    img_h: 720
+    target_span: 3.5
+    sigma_px: 1.0
+    dropout: 0.15
+    latency: 0.06
+    cam_off_range: -1.0          # <0 — камера не отключается (эксперимент)
+    gimbal_tau: 0.05
+    detections_topic: /seeker/detections
+    boresight_topic: /seeker/boresight
+    seed: 1
+    # HSV (только seeker_mode:=hsv, красный борт из interceptor_demo)
+    h_lo: 0.96
+    h_hi: 0.06
+    s_min: 0.35
+    v_min: 0.25
+    min_area: 12
+
+/ground_cue_node:
+  ros__parameters:
+    use_sim_time: true
+    cue_topic: /ground/cue
+    rate_hz: 1.0
+    sigma_deg: 2.0
+    outage_prob: 0.0
+    seed: 7
+
+/guidance_node:
+  ros__parameters:
+    use_sim_time: true
+    backend: mavros              # mavros | px4_dds
+    mavros_ns: /mavros
+    fmu_prefix: /px4_0
+    loop_hz: 50.0
+    auto_lock: true              # заглушка оператора: авто-подтверждение захвата
+    log_dir: /tmp/interceptor_logs
+    fx: 1600.0
+    fy: 1600.0
+    img_w: 1280
+    img_h: 720
+    # Петля 3D-PN
+    n_pn: 4.0
+    v_cruise: 70.0               # > 50 м/с цели
+    v_max: 90.0
+    a_max: 30.0                  # 3 g
+    k_v: 4.0                     # a = k_v·(v_sp - v), 1/с
+    los_rate_tau: 0.15
+    crossfade_time: 0.5          # кроссфейд Калман -> центроид в TERMINAL
+    max_dv_per_step: 1.0         # < 2 м/с за шаг 50 Гц (критерий ТЗ)
+    # Автомат состояний
+    bbox_terminal_frac: 0.35
+    final_dist: 15.0
+    hit_dist: 1.0                # попадание по ТЗ: мин. дистанция < 1 м
+    lost_frames: 5
+    cam_period: 0.05
+    cpa_confirm_time: 0.4
+    cpa_rate_eps: 1.0
+    reattack_timeout: 8.0
+    reattack_min_time: 0.5
+    lock_frames: 3
+    cue_timeout: 2.5
+    cruise_alt: 90.0             # в SEARCH: набор высоты до 90 м (SITL)
+    climb_speed: 8.0
+
+/mavros:
+  ros__parameters:
+    use_sim_time: true

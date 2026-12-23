@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# ROS 2 build artifacts
+build/
+install/
+log/
+*.egg-info/
+
+# Виртуальные окружения
+venv/
+.venv/
+
+# PX4 ULog: в репозиторий не коммитим — только ассеты GitHub Release v0.1.0
+*.ulg
+
+# Внутренние материалы (не для публикации)
+_archive/
+interceptor_solution/
+Готовые решения.txt
+оценка до проверки
+
+# Черновые скриншоты (перенесены в _archive/gz_screens/)
+/gz_*.png
+
+# Локально собранные релизные ассеты
+dist/

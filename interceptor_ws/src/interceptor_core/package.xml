@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>interceptor_core</name>
+  <version>1.0.0</version>
+  <description>Математика перехвата без ROS: 3D-PN (a = N·Vc·(omega×u)), Калман и центроидный трекер, машина состояний (6 состояний), модели сенсоров (радар, синтетический сикер, целеуказание), точечный 3-DOF эпизод и Pk-sweep.</description>
+  <maintainer email="alex@example.com">Alex</maintainer>
+  <license>MIT</license>
+
+  <exec_depend>python3-numpy</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
