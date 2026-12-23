@@ -4,15 +4,18 @@
 (`interceptor_core`), симуляторный слой (`interceptor_sim`), нода наведения
 (`interceptor_guidance`), запуск/конфиг (`interceptor_bringup`).
 Плюс сохранённое рабочее демо `interceptor_demo/` (ROS 2 Jazzy, PX4 v1.15.4,
-Gazebo Harmonic, HSV-детектор, 19 pytest) — из него перенесены проверенные
+Gazebo Harmonic, HSV-детектор, 24 pytest) — из него перенесены проверенные
 рецепты (знак PN, `a/k_v`, rate-limit, offboard-последовательность, gz-мосты).
 
 ## Демо в SITL — запуск и результаты (проверено вживую 23.12.2026)
 
 `interceptor_demo/` — двухбортный прогон в PX4 SITL + Gazebo Harmonic:
 перехватчик `x500_depth` (борт 0) и цель `x500` + крыло 4.2 м (борт 1, старт на
-5 с позже). **HIT в 4 прогонах из 5**, min `gt_dist` 0.61–0.97 м, время до HIT
-25–69 с. Подробности, метрики, грабли и скриншоты — в
+5 с позже). После перехода в TERMINAL/FINAL на **таран по истинному курсу**
+(collision course: `v = v_ц + close_speed·u_ЛВ`, оценка `v_ц = v_self + v_rel`
+по радару) — **HIT в 3 прогонах из 3**, min `gt_dist` 0.90–0.99 м; до этой
+правки (PN на текущее положение цели) было 4/6 при промахах 1.6–2.9 м.
+Время до HIT 22–45 с. Подробности, метрики, грабли и скриншоты — в
 [`interceptor_demo/README.md`](interceptor_demo/README.md).
 
     cd interceptor_demo
