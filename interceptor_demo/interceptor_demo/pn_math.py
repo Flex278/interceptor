@@ -7,6 +7,8 @@
   * los_rate_from_px       — скорость цели в кадре (px/с) -> угловая скорость ЛВ;
   * pn_accel               — классический PN: a = N * Vc * lambda_dot;
   * accel_to_lat_vel       — командное ускорение -> скоростная команда (a/k_v);
+  * collision_course_velocity — финальный таран: v_ц + сближение по ЛВ (NED);
+  * clamp_norm             — ограничение модуля вектора скорости;
   * yaw_from_quat          — рыскание из кватерниона PX4 [w, x, y, z];
   * ned_from_forward_right — вектор «вперёд/вправо» -> (vx, vy) в NED;
   * saturate               — симметричное ограничение;
@@ -24,6 +26,8 @@ import numpy as np
 __all__ = [
     'BboxKalman4',
     'accel_to_lat_vel',
+    'clamp_norm',
+    'collision_course_velocity',
     'los_rate_from_px',
     'ned_from_forward_right',
     'pn_accel',
@@ -141,6 +145,55 @@ def accel_to_lat_vel(a_cmd: float, k_v: float) -> float:
     if k_v <= 0:
         raise ValueError('k_v должен быть положительным')
     return a_cmd / float(k_v)
+
+
+def clamp_norm(vx: float, vy: float, v_limit: float) -> tuple[float, float]:
+    """Ограничение модуля вектора скорости (бюджет борта), курс тот же."""
+    if v_limit < 0:
+        raise ValueError('v_limit должен быть >= 0')
+    n = math.hypot(float(vx), float(vy))
+    if n <= v_limit or n < 1e-9:
+        return float(vx), float(vy)
+    k = float(v_limit) / n
+    return float(vx) * k, float(vy) * k
+
+
+def collision_course_velocity(v_n: float, v_e: float,
+                              az: float, el: float,
+                              rng: float, v_closing: float,
+                              az_rate: float,
+                              close_speed: float,
+                              v_limit: float) -> tuple[float, float]:
+    """Скорость-команда «на встречу» (collision course) в горизонтали NED.
+
+    Физика: перехватчик должен лететь НЕ «на текущее положение цели» (на
+    последних метрах ЛВ вращается ~2 рад/с и доворот не успевает), а со
+    скоростью цели + небольшое сближение по ЛВ. Тогда скорость вращения ЛВ
+    гасится и траектория становится истинным курсом на таран.
+
+    Оценка скорости цели: v_ц = v_self + v_rel, где относительная скорость
+    берётся из измерений радара:
+        продольная (по ЛВ)  = -v_closing       (v_closing = -d(r)/dt),
+        поперечная (гориз.) = r_h * az_rate    (r_h = r*cos(el)),
+    то есть v_rel = -v_closing*u_h + r_h*az_rate*u_h_perp.
+
+    Команда = v_ц + close_speed * u_h, модуль ограничен v_limit.
+
+    Единицы: м/с, рад, м. az — азимут ЛВ (0=север, + на восток),
+    el>0 — цель выше, az_rate — скорость вращения азимута ЛВ, рад/с.
+    """
+    ce = math.cos(el)
+    ca, sa = math.cos(az), math.sin(az)
+    r_h = float(rng) * ce
+    # Скорость цели: своя + относительная (продольная + поперечная).
+    v_t_n = (float(v_n) - float(v_closing) * ce * ca
+             - r_h * float(az_rate) * sa)
+    v_t_e = (float(v_e) - float(v_closing) * ce * sa
+             + r_h * float(az_rate) * ca)
+    # Сближение по ЛВ поверх скорости цели.
+    c_n = v_t_n + float(close_speed) * ca
+    c_e = v_t_e + float(close_speed) * sa
+    return clamp_norm(c_n, c_e, v_limit)
 
 
 def yaw_from_quat(q) -> float:

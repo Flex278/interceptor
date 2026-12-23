@@ -95,10 +95,12 @@
     takeoff_alt: 25.0     # = высота цели (25 м): меньше вертикального разрыва
     takeoff_speed: 5.0    # быстрый взлёт (перехват 1-1.5 мин по ТЗ)
     bbox_terminal_frac: 0.45
-    terminal_dist: 25.0   # TERMINAL (кроссфейд PN камеры -> PN радара) с 25 м
+    terminal_dist: 25.0   # TERMINAL (кроссфейд PN камеры -> истинный курс) с 25 м
+    terminal_close_speed: 8.0  # сближение в TERMINAL, м/с (быстрее FINAL)
     crossfade_time: 0.3
-    final_dist: 10.0      # FINAL: активный таран (PN по радару, ход = v_ц + final_close_speed)
-    final_close_speed: 5.0  # скорость сближения в TERMINAL/FINAL, м/с (лаг PX4 τ≈0.4 с)
+    final_dist: 12.0      # FINAL: таран по истинному курсу (v = v_ц + final_close_speed)
+    final_close_speed: 4.0  # скорость сближения в FINAL, м/с (лаг PX4 τ≈0.4 с)
+    final_speed_max: 16.0  # бюджет скорости команды в FINAL, м/с (|v_ц|≈11 + 4)
     cpa_max_range: 40.0   # CPA (рост дальности) считается только ближе 40 м
     cpa_confirm_time: 1.0
 

@@ -70,5 +70,20 @@
         </visual>
       </link>
     </model>
+    <!-- Начало мира — центр Варшавы (52.2297 N, 21.0122 E).
+         Без этого блока gz NavSat (и PX4 за ним) считает origin = (0, 0),
+         и борт в логах/QGC «висит» в Гвинейском заливе у берегов Африки.
+         elevation 0 — чтобы высоты в .ulg/CSV остались как в прошлых прогонах
+         (локальная физика и метрики от сдвига по глобусу не зависят).
+         Так же задано в штатных мирах PX4 (Tools/simulation/gz/worlds/*.sdf);
+         альтернатива — env PX4_HOME_LAT/LON/ALT (px4-rc.gzsim зовёт
+         gz service set_spherical_coordinates). -->
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>52.2297</latitude_deg>
+      <longitude_deg>21.0122</longitude_deg>
+      <elevation>0</elevation>
+    </spherical_coordinates>
   </world>
 </sdf>

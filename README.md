@@ -19,14 +19,25 @@ Gazebo Harmonic, HSV-детектор, 19 pytest) — из него перене
     bash scripts/run_demo.sh              # Gazebo GUI + QGC + авто-стоп после HIT
     bash scripts/run_demo.sh gui:=false   # headless (RTF ~100 %, быстрее)
     # опции: qgc:=false (без QGroundControl), auto:=false (не гасить сим после
-    #        HIT), copy:=false (не копировать .ulg/CSV)
+    #        HIT), copy:=false (не копировать .ulg/CSV), zoom:=19 (зум карты QGC),
+    #        limit:=360 (стоп по wall-времени, с; 0 = без лимита)
 
 Одной командой поднимаются оба окна: Gazebo (`gui:=true`) и QGroundControl на
 хосте (`setsid`, отдельная сессия — Ctrl+C его не убьёт). Скрипт сам ловит
 `[HIT]` в логе, ждёт 10 с (DOWN), гасит px4/gz/агент/мосты в контейнере и
 копирует свежие логи: `.ulg` → `~/QGroundControl/Logs/{000_interceptor,001_target}.ulg`,
 CSV → `results/run-<дата>/`. Ctrl+C тоже гасит контейнер (раньше `docker exec`
-не пробрасывал SIGINT и симуляция продолжала лететь).
+не пробрасывал SIGINT и симуляция продолжала лететь), артефакты при этом
+копируются.
+
+**Карта — центр Варшавы.** В `worlds/interceptor.world` задан
+`<spherical_coordinates>` (52.2297 N, 21.0122 E, ENU), поэтому борта в `.ulg`
+и на карте QGC — в Варшаве (раньше gz/PX4 отдавали 0°,0° и всё «висело» в
+Гвинейском заливе). Перед стартом QGC скрипт правит `QGroundControl.ini`
+(`[FlightMapPosition]`: зум 19, центр Варшавы) — иначе карта открывалась на
+масштабе «весь мир» и трек 60–100 м был не виден. Трек по `.ulg` в QGC:
+`Q → Analyze → Log Viewer → Open .ulg → Map`; Fly View с треком —
+`results/run-2026-12-23/shots/qgc_fly_view_warsaw_replay.png`.
 
 Скрипт запускается С ХОСТА и заходит в контейнер `uav_mission` (`docker exec`):
 там уже собраны пакет и PX4 v1.15.4 в `/workspaces/ROS2_Nav2_PX4_Gazebo`.

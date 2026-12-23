@@ -5,8 +5,10 @@
     min(дальность, radar_v_approach) — быстро на подлёте, медленно у цели,
     чтобы камера успела взять её; >=lock_frames кадров -> STRIKE;
     дальность < lock_lost_range без захвата камерой -> REATTACK)
-    -> STRIKE (PN) -> TERMINAL (bbox>0.35H, кроссфейд) -> FINAL (r<=final_dist:
-    активный таран, v_lat = sat(los_yaw*r, v_max), без торможения)
+    -> STRIKE (PN) -> TERMINAL (bbox>0.35H, кроссфейд PN камеры -> истинный
+    курс по радару) -> FINAL (r<=final_dist: таран по истинному курсу:
+    v = v_ц + final_close_speed*u_ЛВ, оценка v_ц = v_self + v_rel по радару,
+    модуль <= final_speed_max)
     -> HIT (контакт Gazebo «перехватчик-цель» ЛИБО gt_dist <= hit_gt_dist:
     глушим двигатели, оба борта падают) | CPA без контакта -> REATTACK
     (отход reattack_break_s, затем снова радар-подход).
@@ -54,6 +56,8 @@ from interceptor_demo.intercept_utils import (
 from interceptor_demo.pn_math import (
     BboxKalman4,
     accel_to_lat_vel,
+    clamp_norm,
+    collision_course_velocity,
     los_rate_from_px,
     ned_from_forward_right,
     pn_accel,
@@ -110,7 +114,9 @@ class SeekNode(Node):
         self.declare_parameter('reattack_break_s', 2.0)
         self.declare_parameter('vz_max', 3.0)
         self.declare_parameter('terminal_dist', 25.0)
-        self.declare_parameter('final_close_speed', 3.0)
+        self.declare_parameter('final_close_speed', 4.0)
+        self.declare_parameter('terminal_close_speed', 8.0)
+        self.declare_parameter('final_speed_max', 16.0)
         self.declare_parameter('cpa_max_range', 40.0)
         self.declare_parameter('state_topic', '/interceptor/state')
         self.declare_parameter('log_dir', '/tmp/interceptor_logs')
@@ -132,7 +138,7 @@ class SeekNode(Node):
         self.declare_parameter('takeoff_speed', 2.0)
         self.declare_parameter('bbox_terminal_frac', 0.35)
         self.declare_parameter('crossfade_time', 0.5)
-        self.declare_parameter('final_dist', 10.0)
+        self.declare_parameter('final_dist', 12.0)
         self.declare_parameter('cpa_confirm_time', 1.0)
         self.declare_parameter('engage_delay', 1.0)
         self.declare_parameter('camera_hz', 10.8)
@@ -169,6 +175,8 @@ class SeekNode(Node):
         self._vz_max = float(p('vz_max').value)
         self._terminal_dist = float(p('terminal_dist').value)
         self._final_close = float(p('final_close_speed').value)
+        self._terminal_close = float(p('terminal_close_speed').value)
+        self._final_speed_max = float(p('final_speed_max').value)
         self._cpa_max_range = float(p('cpa_max_range').value)
         self._self_model = str(p('self_model_prefix').value)
         self._target_model = str(p('target_model_prefix').value)
@@ -194,6 +202,10 @@ class SeekNode(Node):
         self._roll = 0.0
         self._yaw = 0.0
         self._z = NAN                # высота NED перехватчика (z<0 в воздухе)
+        # Горизонтальная скорость перехватчика (NED, EKF v_xy_valid):
+        # нужна финальному тарану для оценки скорости цели (v_self + v_rel).
+        self._vx = 0.0
+        self._vy = 0.0
         # GT-высота перехватчика (ENU, из Gazebo): EKF-z в gz SITL дрейфует на
         # сотни метров -> высотный контур строим по GT-позе модели (как радар).
         self._gt_z = 0.0
@@ -387,6 +399,11 @@ class SeekNode(Node):
 
     def _on_local_pos(self, msg: VehicleLocalPosition) -> None:
         self._z = float(msg.z)
+        # vx/vy — скорость в NED; в gz SITL валидны по горизонтали (проверено
+        # по .ulg: vx/vy совпадают с d(x)/dt, v_xy_valid=1).
+        if bool(msg.v_xy_valid):
+            self._vx = float(msg.vx)
+            self._vy = float(msg.vy)
 
     def _on_gt(self, msg: TFMessage) -> None:
         """GT-поза модели перехватчика (ENU, мир Gazebo) -> высота."""
@@ -712,11 +729,14 @@ class SeekNode(Node):
         self._cpa_check(t)
 
     def _st_terminal(self, t: float) -> None:
-        """Терминальная фаза: кроссфейд PN камеры -> PN радара (crossfade).
+        """Терминальная фаза: кроссфейд PN камеры -> таран по истинному курсу.
 
-        Камера даёт bbox (и PN по los_yaw), радар — углы 30 Гц без EMA-лага:
-        на последних метрах камерный los_yaw (τ=0.5 с) запаздывает на метры,
-        поэтому PN-команда плавно переводится с камеры на радар.
+        Камера даёт bbox (PN по los_yaw) на входе в TERMINAL, радар — углы
+        30 Гц без EMA-лага: команда плавно (crossfade_time) переводится с
+        камерной PN на радарный collision course (v = v_ц + close*u_ЛВ).
+        Сближение здесь terminal_close_speed (быстрее FINAL): с 25 м до
+        final_dist остаётся ~1.5 с, дальше FINAL тормозит сближение до
+        final_close_speed, чтобы лаг контура скорости PX4 не давал промаха.
         """
         if self._cam_lost or math.isnan(self._vc):
             if not self._radar_chase(self._base_speed):
@@ -727,18 +747,25 @@ class SeekNode(Node):
         a_cam = saturate(
             pn_accel(self._n_pn, self._vc, self._los_yaw), self._a_max)
         v_cam = saturate(accel_to_lat_vel(a_cam, self._k_v), self._v_max)
-        if self._angles_fresh() and self._bearing is not None:
-            vc = 0.0 if math.isnan(self._vc) else max(0.0, self._vc)
-            a_rad = saturate(
-                pn_accel(self._n_pn, vc, self._bearing_rate), self._a_max)
-            v_rad = saturate(accel_to_lat_vel(a_rad, self._k_v), self._v_max)
+        vx_cam, vy_cam = ned_from_forward_right(
+            self._yaw_cmd, self._endgame_forward_speed(self._vc), v_cam)
+        vx_cam, vy_cam = clamp_norm(vx_cam, vy_cam, self._base_speed)
+        vc = 0.0 if math.isnan(self._vc) else max(0.0, self._vc)
+        if (self._angles_fresh() and self._bearing is not None
+                and self._range is not None and self._elev is not None):
             self._yaw_cmd = self._bearing
+            vx_rad, vy_rad = collision_course_velocity(
+                self._vx, self._vy, self._bearing, self._elev, self._range,
+                vc, self._bearing_rate, self._terminal_close,
+                self._base_speed)
+            err_z = self._elev * self._range
+            vz = -saturate(1.2 * err_z + self._elev * vc, self._vz_max)
         else:
-            v_rad = v_cam
-        v_lat = self._alpha * v_cam + (1.0 - self._alpha) * v_rad
-        v_fwd = self._endgame_forward_speed(self._vc)
-        vx, vy = ned_from_forward_right(self._yaw_cmd, v_fwd, v_lat)
-        vz = self._vz_to_target()
+            # Радарных углов нет — остаёмся на камерной PN.
+            vx_rad, vy_rad = vx_cam, vy_cam
+            vz = self._vz_to_target()
+        vx = self._alpha * vx_cam + (1.0 - self._alpha) * vx_rad
+        vy = self._alpha * vy_cam + (1.0 - self._alpha) * vy_rad
         self._cmd = (vx, vy, vz, self._yaw_cmd)
         if self._range is not None and self._range <= self._final_dist:
             self._st0 = t
@@ -760,22 +787,32 @@ class SeekNode(Node):
         return max(0.0, min(self._base_speed, v_fwd))
 
     def _st_final(self, t: float) -> None:
-        """Финальный рывок: активный таран (без торможения и удержания).
+        """Финальный рывок: таран по «истинному курсу» (collision course).
 
-        Приоритет — радарные углы (30 Гц, без EMA-лага камеры): PN по
-        радарной скорости вращения ЛВ a = N*Vc*bearing_rate, вперёд — полный
-        ход base_speed, вертикаль — elev*r + elev*Vc (упреждение).
-        Камера (los_yaw, τ=0.5 с) на последних 10 м запаздывает на метры
-        (промах 3-5 м) — поэтому она только резерв, когда радарных углов нет.
+        Закон: v = v_ц + final_close_speed * u_ЛВ, где скорость цели
+        оценивается как v_ц = v_self + v_rel, а v_rel берётся из радара:
+        продольная = -Vc, поперечная (гориз.) = r*cos(elev)*bearing_rate.
+        Тогда скорость вращения ЛВ гасится — перехватчик идёт истинным курсом
+        на таран. (Прежний закон «доворот на текущее положение цели»:
+        v_lat = N*Vc*λ̇/k_v — при λ̇→0 сам стремится к нулю, а цель летит
+        вбок 8 м/с; на 4-6 м ЛВ крутится ~2 рад/с и доворот не успевает →
+        промах 2.9 м, см. results/run-2026-12-23/seek_run18.csv 75.2-76.5 с.)
+        Модуль команды ограничен final_speed_max (бюджет скорости борта).
+
+        Камера (los_yaw, τ=0.5 с) — только резерв, когда радарных углов нет.
+        Вертикаль — elev*r с упреждением elev*Vc (как было).
         """
         if self._angles_fresh() and self._bearing is not None:
             self._yaw_cmd = self._bearing
             vc = 0.0 if math.isnan(self._vc) else max(0.0, self._vc)
-            a_cmd = saturate(
-                pn_accel(self._n_pn, vc, self._bearing_rate), self._a_max)
-            v_lat = saturate(accel_to_lat_vel(a_cmd, self._k_v), self._v_max)
-            v_fwd = self._endgame_forward_speed(self._vc)
-            vx, vy = ned_from_forward_right(self._yaw_cmd, v_fwd, v_lat)
+            if self._range is not None and self._elev is not None:
+                vx, vy = collision_course_velocity(
+                    self._vx, self._vy, self._bearing, self._elev,
+                    self._range, vc, self._bearing_rate,
+                    self._final_close, self._final_speed_max)
+            else:
+                vx, vy = ned_from_forward_right(
+                    self._yaw_cmd, self._endgame_forward_speed(self._vc), 0.0)
             if self._elev is not None and self._range is not None:
                 err_z = self._elev * self._range
                 vz_ff = self._elev * vc
@@ -788,10 +825,13 @@ class SeekNode(Node):
             if not self._radar_chase(self._base_speed):
                 self._hold()
         else:
+            # Радарных углов нет — резерв по камере: медленное сближение плюс
+            # поперечная по ЛВ кадра, модуль ограничен бюджетом скорости.
             r_est = max(1.0, self._range) if self._range is not None else 5.0
-            v_lat = saturate(self._los_yaw * r_est, self._v_max)
-            vx, vy = ned_from_forward_right(self._yaw_cmd, self._base_speed,
+            v_lat = saturate(self._los_yaw * r_est, self._final_speed_max)
+            vx, vy = ned_from_forward_right(self._yaw_cmd, self._final_close,
                                             v_lat)
+            vx, vy = clamp_norm(vx, vy, self._final_speed_max)
             self._cmd = (vx, vy, self._vz_to_target(), self._yaw_cmd)
         self._cpa_check(t)
 
